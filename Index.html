@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Control de Paquetería</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --muted: #94a3b8; --text: #f8fafc;
+      --blue: #2563eb; --green: #059669; --amber: #d97706; --red: #dc2626; --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; }
+    .app { max-width: 520px; margin: 0 auto; padding: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    h1 { font-size: 1.15rem; margin: 0; }
+    .badge { background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; }
+    .home-grid { display: grid; gap: 14px; margin-top: 12px; }
+    .big-btn {
+      border: 0; border-radius: 16px; padding: 26px 20px; color: #fff; text-align: left;
+      font-size: 1.25rem; font-weight: 700; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+    }
+    .big-btn small { font-size: 0.85rem; font-weight: 400; opacity: 0.85; }
+    .btn-in { background: linear-gradient(135deg, #2563eb, #1d4ed8); }
+    .btn-out { background: linear-gradient(135deg, #059669, #047857); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-top: 12px; }
+    .hidden { display: none !important; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
+    input, button.action {
+      width: 100%; padding: 12px; border-radius: 10px; font-size: 1rem;
+      border: 1px solid var(--border); background: #0f172a; color: var(--text);
+    }
+    button.action { border: 0; font-weight: 600; cursor: pointer; margin-top: 12px; }
+    .primary { background: var(--blue); color: #fff; }
+    .success { background: var(--green); color: #fff; }
+    .ghost { background: transparent; border: 1px solid var(--border) !important; color: var(--muted); }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .stepper { display: flex; gap: 8px; align-items: center; }
+    .stepper button { width: 46px; height: 46px; border-radius: 10px; border: 1px solid var(--border); background: #0f172a; color: #fff; font-size: 1.3rem; cursor: pointer; }
+    .stepper input { text-align: center; font-weight: 700; }
+    #previewImg { width: 100%; max-height: 180px; object-fit: cover; border-radius: 10px; margin-top: 10px; border: 1px solid var(--border); }
+    #qrReader { width: 100%; border-radius: 12px; overflow: hidden; margin-top: 10px; }
+    .item { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .item:last-child { border-bottom: 0; }
+    .pill { font-size: 0.72rem; padding: 3px 8px; border-radius: 999px; background: #334155; white-space: nowrap; }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      background: #111827; border: 1px solid var(--border); padding: 12px 18px;
+      border-radius: 12px; font-size: 0.9rem; z-index: 99; box-shadow: 0 10px 25px rgba(0,0,0,.45);
+    }
+    .status-line { font-size: 0.85rem; color: #93c5fd; margin-top: 8px; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Paquetería</h1>
+    <button class="badge" onclick="syncData(true)" id="syncBadge">Pendientes: 0</button>
+  </header>
+
+  <!-- VISTA PRINCIPAL -->
+  <section id="viewHome">
+    <div class="home-grid">
+      <button class="big-btn btn-in" onclick="openEntry()">
+        Registrar entrada
+        <small>Foto de etiqueta → lectura IA → aviso automático</small>
+      </button>
+      <button class="big-btn btn-out" onclick="openDelivery()">
+        Entregar paquete
+        <small>Escanea guía o QR del correo para cerrar</small>
+      </button>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="font-size:.9rem;">Pendientes recientes</strong>
+        <span id="queueIndicator" style="font-size:.75rem;color:var(--muted);">Sincronizado</span>
+      </div>
+      <div id="pendingList" style="margin-top:8px;"></div>
+    </div>
+  </section>
+
+  <!-- VISTA ENTRADA -->
+  <section id="viewEntry" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Nueva entrada</strong>
+        <button class="badge" onclick="goHome()">Volver</button>
+      </div>
+
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" class="hidden" onchange="onPhotoSelected(event)">
+      <button class="action primary" onclick="document.getElementById('cameraInput').click()">Tomar foto de etiqueta</button>
+
+      <img id="previewImg" class="hidden" alt="Vista previa etiqueta">
+      <div id="aiStatus" class="status-line hidden"></div>
+
+      <label>Destinatario (busca en directorio o escribe)</label>
+      <input id="inDestinatario" list="dirDatalist" placeholder="Nombre del destinatario" oninput="matchEmailFromDirectory()">
+      <datalist id="dirDatalist"></datalist>
+
+      <label>Correo (automático al elegir del directorio)</label>
+      <input id="inCorreo" type="email" placeholder="Vacío = Sin identificar">
+
+      <div class="row">
+        <div style="flex:1;">
+          <label>Paquetería</label>
+          <input id="inPaqueteria" placeholder="DHL, FedEx, Amazon...">
+        </div>
+        <div style="width:130px;">
+          <label>Bultos</label>
+          <div class="stepper">
+            <button type="button" onclick="stepBultos(-1)">-</button>
+            <input id="inBultos" type="number" value="1" min="1">
+            <button type="button" onclick="stepBultos(1)">+</button>
+          </div>
+        </div>
+      </div>
+
+      <label>Número de guía</label>
+      <input id="inGuia" placeholder="Número de guía o tracking">
+
+      <label>Notas (opcional)</label>
+      <input id="inNotas" placeholder="Caja dañada, sobre, etc.">
+
+      <button class="action success" onclick="submitEntry()">Confirmar y avisar</button>
+    </div>
+  </section>
+
+  <!-- VISTA ENTREGA -->
+  <section id="viewDelivery" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Entregar paquete</strong>
+        <button class="badge" onclick="goHome()">Volver</button>
+      </div>
+
+      <label>Escanea con pistola o escribe Folio / Guía</label>
+      <input id="outScanInput" placeholder="Ej. PAQ-2026-0001 o guía..." onkeydown="if(event.key==='Enter') lookupPackage(this.value)">
+
+      <div id="qrReader"></div>
+      <button class="action ghost" id="btnToggleCam" onclick="toggleScanner()">Activar cámara escáner</button>
+
+      <div id="deliveryCard" class="hidden" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+        <div style="font-size:1.05rem;font-weight:700;" id="delFolio"></div>
+        <div style="font-size:.88rem;color:var(--muted);margin:4px 0 10px;" id="delMeta"></div>
+
+        <label>¿Quién recibe físicamente?</label>
+        <input id="delQuienRecibe">
+
+        <label>Nota de entrega (opcional)</label>
+        <input id="delNotas" placeholder="Opcional">
+
+        <button class="action success" onclick="confirmDelivery()">Confirmar entregado</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+  // ====== CONFIGURACIÓN OBLIGATORIA ======
+  const API_URL = 'https://script.google.com/macros/s/AKfycbzwRIClcepO9EGiIqZmL_LUsHwnUEKuu5jFQCC6wmNlNJnk6UZa-L76Qr-tyJJWnLB9/exec';
+  const APP_TOKEN = 'paq2026_EVF';
+  // =======================================
+
+  const LS_DIR = 'paq_directorio_v1';
+  const LS_PEND = 'paq_pendientes_v1';
+
+  let directorio = JSON.parse(localStorage.getItem(LS_DIR) || '[]');
+  let pendientes = JSON.parse(localStorage.getItem(LS_PEND) || '[]');
+  let currentImageBase64 = '';
+  let selectedPackage = null;
+  let html5Qr = null;
+  let scannerActive = false;
+
+  // Arranque inmediato desde caché local (0 ms)
+  renderDatalist();
+  renderPending();
+  syncData(false);
+
+  async function syncData(showFeedback) {
+    setQueueStatus('Sincronizando...');
+    try {
+      const res = await fetch(`${API_URL}?token=${encodeURIComponent(APP_TOKEN)}&action=bootstrap`);
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error);
+
+      directorio = json.directorio || [];
+      pendientes = json.pendientes || [];
+      localStorage.setItem(LS_DIR, JSON.stringify(directorio));
+      localStorage.setItem(LS_PEND, JSON.stringify(pendientes));
+      renderDatalist();
+      renderPending();
+      setQueueStatus('Sincronizado');
+      if (showFeedback) toast('Datos actualizados');
+    } catch (err) {
+      setQueueStatus('Modo caché');
+      if (showFeedback) toast('Error al sincronizar: ' + err.message);
+    }
+  }
+
+  function renderDatalist() {
+    const dl = document.getElementById('dirDatalist');
+    dl.innerHTML = directorio.map(p => `<option value="${escapeHtml(p.nombre)}">${escapeHtml(p.departamento || p.correo)}</option>`).join('');
+  }
+
+  function renderPending() {
+    document.getElementById('syncBadge').textContent = `Pendientes: ${pendientes.length}`;
+    const box = document.getElementById('pendingList');
+    if (!pendientes.length) {
+      box.innerHTML = '<div style="color:var(--muted);font-size:.85rem;">No hay paquetes pendientes.</div>';
+      return;
+    }
+    box.innerHTML = pendientes.slice(0, 8).map(p => `
+      <div class="item" onclick="quickDeliver('${escapeHtml(p.folio)}')" style="cursor:pointer;">
+        <div>
+          <strong>${escapeHtml(p.destinatario)}</strong>
+          <div style="font-size:.78rem;color:var(--muted);">${escapeHtml(p.folio)} · ${escapeHtml(p.paqueteria)} · ${p.bultos} bulto(s)</div>
+        </div>
+        <span class="pill">${escapeHtml(p.estatus)}</span>
+      </div>`).join('');
+  }
+
+  function goHome() {
+    stopScanner();
+    document.getElementById('viewEntry').classList.add('hidden');
+    document.getElementById('viewDelivery').classList.add('hidden');
+    document.getElementById('viewHome').classList.remove('hidden');
+  }
+
+  /* ================= ENTRADA ================= */
+
+  function openEntry() {
+    currentImageBase64 = '';
+    ['inDestinatario','inCorreo','inPaqueteria','inGuia','inNotas'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('inBultos').value = 1;
+    document.getElementById('previewImg').classList.add('hidden');
+    document.getElementById('aiStatus').classList.add('hidden');
+    document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewEntry').classList.remove('hidden');
+  }
+
+  function stepBultos(delta) {
+    const el = document.getElementById('inBultos');
+    el.value = Math.max(1, (parseInt(el.value, 10) || 1) + delta);
+  }
+
+  function matchEmailFromDirectory() {
+    const val = document.getElementById('inDestinatario').value.trim().toLowerCase();
+    const hit = directorio.find(p => p.nombre.toLowerCase() === val);
+    if (hit) document.getElementById('inCorreo').value = hit.correo;
+  }
+
+  async function onPhotoSelected(ev) {
+    const file = ev.target.files[0];
+    if (!file) return;
+
+    const status = document.getElementById('aiStatus');
+    status.textContent = 'Comprimiendo foto y leyendo etiqueta con IA...';
+    status.classList.remove('hidden');
+
+    currentImageBase64 = await compressImage(file, 900, 0.72);
+    const img = document.getElementById('previewImg');
+    img.src = currentImageBase64;
+    img.classList.remove('hidden');
+
+    try {
+      const json = await postApi({ action: 'analyze_label', imageBase64: currentImageBase64 });
+      if (!json.ok) throw new Error(json.error);
+
+      const d = json.data || {};
+      document.getElementById('inPaqueteria').value = d.paqueteria || '';
+      document.getElementById('inGuia').value = d.numero_guia || '';
+      document.getElementById('inDestinatario').value = d.destinatario_match || d.nombre_en_etiqueta || '';
+      document.getElementById('inCorreo').value = d.correo_match || '';
+      status.textContent = d.correo_match
+        ? 'Destinatario identificado automáticamente.'
+        : 'Etiqueta leída. Verifica o selecciona el destinatario.';
+    } catch (err) {
+      status.textContent = 'No se pudo leer con IA (' + err.message + '). Llena manual.';
+    }
+    ev.target.value = '';
+  }
+
+  function submitEntry() {
+    const payload = {
+      action: 'register_package',
+      paqueteria: document.getElementById('inPaqueteria').value.trim() || 'Otra',
+      numero_guia: document.getElementById('inGuia').value.trim(),
+      bultos: parseInt(document.getElementById('inBultos').value, 10) || 1,
+      destinatario: document.getElementById('inDestinatario').value.trim() || 'Sin identificar',
+      correo: document.getElementById('inCorreo').value.trim(),
+      notas: document.getElementById('inNotas').value.trim(),
+      imageBase64: currentImageBase64
+    };
+
+    // Guardado optimista: libera la pantalla en <0.2 s
+    const tempFolio = 'ENV-' + Date.now().toString().slice(-4);
+    pendientes.unshift({
+      folio: tempFolio,
+      paqueteria: payload.paqueteria,
+      numero_guia: payload.numero_guia,
+      bultos: payload.bultos,
+      destinatario: payload.destinatario,
+      correo: payload.correo,
+      estatus: 'Guardando...'
+    });
+    renderPending();
+    goHome();
+    toast('Registrando paquete y enviando aviso...');
+    setQueueStatus('Enviando...');
+
+    postApi(payload).then(json => {
+      pendientes = pendientes.filter(p => p.folio !== tempFolio);
+      if (json.ok && json.registro) {
+        pendientes.unshift(json.registro);
+        localStorage.setItem(LS_PEND, JSON.stringify(pendientes));
+        renderPending();
+        setQueueStatus('Sincronizado');
+        toast(`Guardado: ${json.registro.folio}`);
+      } else {
+        throw new Error(json.error || 'Error al guardar');
+      }
+    }).catch(err => {
+      setQueueStatus('Error envío');
+      toast('Error al guardar: ' + err.message);
+    });
+  }
+
+  /* ================= ENTREGA ================= */
+
+  function openDelivery() {
+    selectedPackage = null;
+    document.getElementById('outScanInput').value = '';
+    document.getElementById('deliveryCard').classList.add('hidden');
+    document.getElementById('viewHome').classList.add('hidden');
+    document.getElementById('viewDelivery').classList.remove('hidden');
+    document.getElementById('outScanInput').focus();
+  }
+
+  function quickDeliver(folio) {
+    openDelivery();
+    lookupPackage(folio);
+  }
+
+  function lookupPackage(rawCode) {
+    const code = String(rawCode || '').trim().toUpperCase();
+    if (!code) return;
+
+    const found = pendientes.find(p =>
+      p.folio.toUpperCase() === code ||
+      (p.numero_guia && p.numero_guia.toUpperCase() === code)
+    );
+
+    if (!found) {
+      toast('No se encontró paquete pendiente con: ' + code);
+      return;
+    }
+
+    stopScanner();
+    selectedPackage = found;
+    document.getElementById('delFolio').textContent = `${found.folio} — ${found.destinatario}`;
+    document.getElementById('delMeta').textContent = `${found.paqueteria} · ${found.bultos} bulto(s) · Guía: ${found.numero_guia || 'N/A'}`;
+    document.getElementById('delQuienRecibe').value = found.destinatario;
+    document.getElementById('delNotas').value = '';
+    document.getElementById('deliveryCard').classList.remove('hidden');
+  }
+
+  function confirmDelivery() {
+    if (!selectedPackage) return;
+    const codigo = selectedPackage.folio;
+    const payload = {
+      action: 'deliver_package',
+      codigo: codigo,
+      quien_recibe: document.getElementById('delQuienRecibe').value.trim() || selectedPackage.destinatario,
+      notas: document.getElementById('delNotas').value.trim()
+    };
+
+    // Cierre optimista inmediato
+    pendientes = pendientes.filter(p => p.folio !== codigo);
+    localStorage.setItem(LS_PEND, JSON.stringify(pendientes));
+    renderPending();
+    goHome();
+    toast(`Entregado: ${codigo}`);
+    setQueueStatus('Cerrando...');
+
+    postApi(payload).then(json => {
+      if (!json.ok) throw new Error(json.error);
+      setQueueStatus('Sincronizado');
+    }).catch(err => {
+      setQueueStatus('Error cierre');
+      toast('Error al cerrar en Sheets: ' + err.message);
+      syncData(false);
+    });
+  }
+
+  async function toggleScanner() {
+    if (scannerActive) { stopScanner(); return; }
+    html5Qr = new Html5Qrcode('qrReader');
+    try {
+      await html5Qr.start(
+        { facingMode: 'environment' },
+        { fps: 12, qrbox: { width: 250, height: 150 } },
+        decoded => lookupPackage(decoded)
+      );
+      scannerActive = true;
+      document.getElementById('btnToggleCam').textContent = 'Detener cámara';
+    } catch (err) {
+      toast('No se pudo abrir la cámara: ' + err);
+    }
+  }
+
+  function stopScanner() {
+    if (html5Qr && scannerActive) {
+      html5Qr.stop().then(() => html5Qr.clear()).catch(() => {});
+      scannerActive = false;
+      document.getElementById('btnToggleCam').textContent = 'Activar cámara escáner';
+    }
+  }
+
+  /* ================= UTILIDADES ================= */
+
+  async function postApi(payload) {
+    payload.token = APP_TOKEN;
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    return res.json();
+  }
+
+  function compressImage(file, maxWidth, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = e => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / img.width);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        };
+        img.onerror = reject;
+        img.src = e.target.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function setQueueStatus(txt) { document.getElementById('queueIndicator').textContent = txt; }
+  function escapeHtml(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+  function toast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('hidden');
+    clearTimeout(window._tTimer);
+    window._tTimer = setTimeout(() => t.classList.add('hidden'), 3200);
+  }
+</script>
+</body>
+</html>
+
